@@ -54,6 +54,10 @@ module Components {
             severity warning low \
             format "Depth {} is outside 1 to 6"
 
+        event EngineFault() \
+            severity warning low \
+            format "Engine found no legal move in an ongoing game; game ended"
+
         event GameOver(result: ChessResult) \
             severity activity high \
             format "Chess game over: {}"

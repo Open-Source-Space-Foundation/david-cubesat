@@ -7,6 +7,8 @@
 
 #include <string>
 
+#include "ChessTestSupport.hpp"
+
 namespace Components {
 
 namespace {
@@ -28,16 +30,15 @@ std::string ChessEngineTester::lastBoard() const {
     return this->eventHistory_Board->at(this->eventHistory_Board->size() - 1).placement.toChar();
 }
 
-U32 ChessEngineTester::tickUntilEngineMoves() {
+void ChessEngineTester::tickUntilEngineMoves() {
     const FwSizeType before = this->eventHistory_EngineMoved->size();
     for (U32 tick = 1; tick <= MAX_TICKS; ++tick) {
         this->invoke_to_run(0, 0);
         if (this->eventHistory_EngineMoved->size() > before || this->eventHistory_GameOver->size() > 0) {
-            return tick;
+            return;
         }
     }
     ADD_FAILURE() << "engine did not move within " << MAX_TICKS << " ticks";
-    return MAX_TICKS;
 }
 
 void ChessEngineTester::testRejectsBadInput() {
@@ -80,12 +81,8 @@ void ChessEngineTester::testMoveAndReply() {
     Chess::Position expected;
     expected.reset();
     Chess::MoveList scratch;
-    Chess::Move m = Chess::NO_MOVE;
-    Chess::Undo undo;
-    ASSERT_TRUE(expected.parseLegal("e2e4", m, scratch));
-    expected.makeLegal(m, undo);
-    ASSERT_TRUE(expected.parseLegal(reply.move.toChar(), m, scratch)) << reply.move.toChar();
-    expected.makeLegal(m, undo);
+    ASSERT_TRUE(expected.playUci("e2e4", scratch));
+    ASSERT_TRUE(expected.playUci(reply.move.toChar(), scratch)) << reply.move.toChar();
     char placement[Chess::PLACEMENT_LENGTH];
     expected.placement(placement);
     ASSERT_EQ(this->lastBoard(), std::string(placement));
@@ -115,40 +112,25 @@ void ChessEngineTester::testPlaysAGameToTheEnd() {
     U32 rng = 7;
     U32 seq = 2;
     for (U32 turn = 0; turn < 300 && this->eventHistory_GameOver->size() == 0; ++turn) {
-        // Ground plays a random legal move.
-        Chess::Move legal[Chess::MAX_MOVES];
-        U16 count = 0;
-        const U16 n = mirror.generate(scratch, Chess::MAX_MOVES, false);
-        for (U16 i = 0; i < n; ++i) {
-            Chess::Undo u;
-            if (mirror.makeLegal(scratch[i], u)) {
-                mirror.unmake(scratch[i], u);
-                legal[count++] = scratch[i];
-            }
-        }
-        ASSERT_GT(count, 0);
-        rng = rng * 1103515245U + 12345U;
-        const Chess::Move ours = legal[(rng >> 16) % count];
+        // Ground plays a random legal move; the engine's reply must match the board it reports.
         char uci[Chess::UCI_LENGTH];
-        Chess::moveToUci(ours, uci);
+        Chess::moveToUci(Chess::TestSupport::randomLegal(mirror, rng, scratch), uci);
         this->clearHistory();
         this->sendCmd_MOVE(0, seq, Fw::CmdStringArg(uci));
         ASSERT_CMD_RESPONSE(0, ChessEngine::OPCODE_MOVE, seq, Fw::CmdResponse::OK);
         ++seq;
-        Chess::Undo u;
-        mirror.makeLegal(ours, u);
+        ASSERT_TRUE(mirror.playUci(uci, scratch));
         if (this->eventHistory_GameOver->size() > 0) {
             break;
         }
         this->tickUntilEngineMoves();
         ASSERT_EVENTS_EngineMoved_SIZE(1);
-        Chess::Move theirs = Chess::NO_MOVE;
-        ASSERT_TRUE(mirror.parseLegal(this->eventHistory_EngineMoved->at(0).move.toChar(), theirs, scratch));
-        mirror.makeLegal(theirs, u);
+        ASSERT_TRUE(mirror.playUci(this->eventHistory_EngineMoved->at(0).move.toChar(), scratch));
         char placement[Chess::PLACEMENT_LENGTH];
         mirror.placement(placement);
         ASSERT_EQ(this->lastBoard(), std::string(placement));
     }
+    // Deterministic for this seed: the engine (black) mates the random mover.
     ASSERT_EVENTS_GameOver_SIZE(1);
     ASSERT_EVENTS_GameOver(0, ChessResult::BLACK_WINS);
 

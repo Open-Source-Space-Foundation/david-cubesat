@@ -33,8 +33,8 @@ class ChessEngineTester final : public ChessEngineGTestBase {
   private:
     void connectPorts();
     void initComponents();
-    //! Ticks the rate group until the engine has answered; returns the tick count
-    U32 tickUntilEngineMoves();
+    //! Ticks the rate group until the engine has answered
+    void tickUntilEngineMoves();
     //! The placement in the last Board event
     std::string lastBoard() const;
 

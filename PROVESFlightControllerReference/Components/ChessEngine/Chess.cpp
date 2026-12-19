@@ -14,7 +14,10 @@ constexpr int8_t KING_STEPS[8] = {1, -1, 16, -16, 15, 17, -15, -17};  // first 4
 constexpr int16_t VALUE[7] = {0, 100, 310, 330, 500, 900, 0};
 constexpr int16_t INF = 32000;
 constexpr char PIECE_CHARS[7] = {'.', 'p', 'n', 'b', 'r', 'q', 'k'};
-constexpr char PROMOTION_CHARS[4] = {'n', 'b', 'r', 'q'};
+constexpr uint8_t A1 = 0x00, E1 = 0x04, H1 = 0x07, A8 = 0x70, E8 = 0x74, H8 = 0x77;
+
+//! The starting board, a1..h1 then a2..h2 and so on; black is the mirror
+constexpr int8_t BACK_RANK[8] = {ROOK, KNIGHT, BISHOP, QUEEN, KING, BISHOP, KNIGHT, ROOK};
 
 inline bool offBoard(int s) {
     return (s & 0x88) != 0;
@@ -26,26 +29,24 @@ inline uint8_t colorIndex(int8_t side) {
     return side > 0 ? 0 : 1;
 }
 inline Move makeMove(int from, int to, int promotion) {
-    const int from64 = (from >> 4) * 8 + (from & 7);
-    const int to64 = (to >> 4) * 8 + (to & 7);
-    return static_cast<Move>(from64 | (to64 << 6) | (promotion << 12));
+    return static_cast<Move>(square64(from) | (square64(to) << 6) | (promotion << 12));
 }
 
 //! Castling rights kept after a move touches `square`
 uint8_t castleMask(uint8_t square) {
     switch (square) {
-        case 0x00:
-            return static_cast<uint8_t>(~2);
-        case 0x07:
-            return static_cast<uint8_t>(~1);
-        case 0x04:
-            return static_cast<uint8_t>(~3);
-        case 0x70:
-            return static_cast<uint8_t>(~8);
-        case 0x77:
-            return static_cast<uint8_t>(~4);
-        case 0x74:
-            return static_cast<uint8_t>(~12);
+        case A1:
+            return static_cast<uint8_t>(~WHITE_OOO);
+        case H1:
+            return static_cast<uint8_t>(~WHITE_OO);
+        case E1:
+            return static_cast<uint8_t>(~(WHITE_OO | WHITE_OOO));
+        case A8:
+            return static_cast<uint8_t>(~BLACK_OOO);
+        case H8:
+            return static_cast<uint8_t>(~BLACK_OO);
+        case E8:
+            return static_cast<uint8_t>(~(BLACK_OO | BLACK_OOO));
         default:
             return 0xFF;
     }
@@ -61,7 +62,7 @@ struct MoveSink {
         }
     }
     void addPromotions(int from, int to) {
-        for (int promotion = 4; promotion >= 1; --promotion) {
+        for (int promotion = QUEEN; promotion >= KNIGHT; --promotion) {
             if (count < cap) {
                 out[count++] = makeMove(from, to, promotion);
             }
@@ -72,97 +73,21 @@ struct MoveSink {
 }  // namespace
 
 void Position::reset() {
-    static_cast<void>(setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"));
-}
-
-// FEN layout checked: placement (8 ranks of [pnbrqkPNBRQK1-8], '/' between), ' ', side [wb], ' ',
-// castling ('-' or [KQkq]+), ' ', en passant ('-' or [a-h][36]); the move counters are ignored.
-bool Position::setFen(const char* fen) {
     for (int i = 0; i < 128; ++i) {
         sq[i] = EMPTY;
     }
-    king[0] = king[1] = NO_SQUARE;
-    castle = 0;
+    for (int file = 0; file < 8; ++file) {
+        sq[A1 + file] = BACK_RANK[file];
+        sq[A1 + 16 + file] = PAWN;
+        sq[A8 - 16 + file] = -PAWN;
+        sq[A8 + file] = static_cast<int8_t>(-BACK_RANK[file]);
+    }
+    side = 1;
+    castle = WHITE_OO | WHITE_OOO | BLACK_OO | BLACK_OOO;
     ep = NO_SQUARE;
     halfmove = 0;
-    int rank = 7;
-    int file = 0;
-    const char* c = fen;
-    for (int i = 0; i < 100 && *c != ' '; ++i, ++c) {
-        if (*c == '\0') {
-            return false;
-        }
-        if (*c == '/') {
-            if (file != 8 || rank == 0) {
-                return false;
-            }
-            --rank;
-            file = 0;
-        } else if (*c >= '1' && *c <= '8') {
-            file += *c - '0';
-        } else {
-            const int8_t color = (*c >= 'A' && *c <= 'Z') ? 1 : -1;
-            const char lower = static_cast<char>(color > 0 ? *c + ('a' - 'A') : *c);
-            int8_t type = EMPTY;
-            for (int8_t t = PAWN; t <= KING; ++t) {
-                if (PIECE_CHARS[t] == lower) {
-                    type = t;
-                }
-            }
-            if (type == EMPTY || file > 7) {
-                return false;
-            }
-            const uint8_t s = static_cast<uint8_t>(rank * 16 + file);
-            sq[s] = static_cast<int8_t>(color * type);
-            if (type == KING) {
-                king[colorIndex(color)] = s;
-            }
-            ++file;
-        }
-        if (file > 8) {
-            return false;
-        }
-    }
-    if (*c != ' ' || rank != 0 || file != 8 || king[0] == NO_SQUARE || king[1] == NO_SQUARE) {
-        return false;
-    }
-    ++c;
-    if (*c != 'w' && *c != 'b') {
-        return false;
-    }
-    side = (*c == 'w') ? 1 : -1;
-    ++c;
-    if (*c != ' ') {
-        return false;
-    }
-    ++c;
-    for (int i = 0; i < 4 && *c != ' ' && *c != '\0'; ++i, ++c) {
-        switch (*c) {
-            case 'K':
-                castle |= 1;
-                break;
-            case 'Q':
-                castle |= 2;
-                break;
-            case 'k':
-                castle |= 4;
-                break;
-            case 'q':
-                castle |= 8;
-                break;
-            case '-':
-                break;
-            default:
-                return false;
-        }
-    }
-    if (*c == ' ') {
-        ++c;
-        if (c[0] >= 'a' && c[0] <= 'h' && (c[1] == '3' || c[1] == '6')) {
-            ep = static_cast<uint8_t>((c[1] - '1') * 16 + (c[0] - 'a'));
-        }
-    }
-    return true;
+    king[0] = E1;
+    king[1] = E8;
 }
 
 bool Position::attacked(uint8_t square, int8_t by) const {
@@ -264,9 +189,9 @@ uint16_t Position::generate(Move* out, uint16_t cap, bool capturesOnly) const {
             }
         }
         if (type == KING && !capturesOnly) {
-            const int home = side > 0 ? 0x04 : 0x74;
-            const uint8_t kingSide = side > 0 ? 1 : 4;
-            const uint8_t queenSide = side > 0 ? 2 : 8;
+            const int home = side > 0 ? E1 : E8;
+            const uint8_t kingSide = side > 0 ? WHITE_OO : BLACK_OO;
+            const uint8_t queenSide = side > 0 ? WHITE_OOO : BLACK_OOO;
             const int8_t enemy = static_cast<int8_t>(-side);
             if (s == home && !attacked(static_cast<uint8_t>(home), enemy)) {
                 if ((castle & kingSide) && sq[home + 1] == EMPTY && sq[home + 2] == EMPTY &&
@@ -302,7 +227,7 @@ Undo Position::make(Move m) {
     sq[to] = piece;
     sq[from] = EMPTY;
     if (type == PAWN && (to >> 4) == (side > 0 ? 7 : 0)) {
-        sq[to] = static_cast<int8_t>(side * (KNIGHT - 1 + movePromotion(m)));
+        sq[to] = static_cast<int8_t>(side * movePromotion(m));
     }
     if (type == KING) {
         king[colorIndex(side)] = to;
@@ -405,18 +330,22 @@ int16_t Position::evaluate() const {
     return static_cast<int16_t>(side * total);
 }
 
-Outcome Position::outcome(MoveList& moves) const {
+uint16_t Position::legalMoves(MoveList& out) const {
     Position probe = *this;
-    const uint16_t count = probe.generate(moves, MAX_MOVES, false);
-    bool anyLegal = false;
-    for (uint16_t i = 0; i < count && !anyLegal; ++i) {
+    const uint16_t count = probe.generate(out, MAX_MOVES, false);
+    uint16_t legal = 0;
+    for (uint16_t i = 0; i < count; ++i) {
         Undo u;
-        if (probe.makeLegal(moves[i], u)) {
-            probe.unmake(moves[i], u);
-            anyLegal = true;
+        if (probe.makeLegal(out[i], u)) {
+            probe.unmake(out[i], u);
+            out[legal++] = out[i];
         }
     }
-    if (!anyLegal) {
+    return legal;
+}
+
+Outcome Position::outcome(MoveList& scratch) const {
+    if (legalMoves(scratch) == 0) {
         if (!inCheck()) {
             return Outcome::DRAW;
         }
@@ -470,7 +399,7 @@ void Position::placement(char* out) const {
     out[n] = '\0';
 }
 
-bool Position::parseLegal(const char* uci, Move& out, MoveList& moves) const {
+bool Position::parseLegal(const char* uci, Move& out, MoveList& scratch) const {
     for (int i = 0; i < 4; ++i) {
         const char lo = (i % 2 == 0) ? 'a' : '1';
         if (uci[i] < lo || uci[i] > lo + 7) {
@@ -479,33 +408,37 @@ bool Position::parseLegal(const char* uci, Move& out, MoveList& moves) const {
     }
     const int from = (uci[1] - '1') * 16 + (uci[0] - 'a');
     const int to = (uci[3] - '1') * 16 + (uci[2] - 'a');
-    int promotion = 4;
+    int promotion = QUEEN;
     if (uci[4] != '\0') {
-        promotion = 0;
-        for (int p = 0; p < 4; ++p) {
-            if (uci[4] == PROMOTION_CHARS[p]) {
-                promotion = p + 1;
+        promotion = EMPTY;
+        for (int p = KNIGHT; p <= QUEEN; ++p) {
+            if (uci[4] == PIECE_CHARS[p]) {
+                promotion = p;
             }
         }
-        if (promotion == 0 || uci[5] != '\0') {
+        if (promotion == EMPTY || uci[5] != '\0') {
             return false;
         }
     }
-    Position probe = *this;
-    const uint16_t count = probe.generate(moves, MAX_MOVES, false);
+    const uint16_t count = legalMoves(scratch);
     for (uint16_t i = 0; i < count; ++i) {
-        const Move m = moves[i];
-        const bool promotionMatches = movePromotion(m) == 0 ? uci[4] == '\0' : movePromotion(m) == promotion;
-        if (moveFrom(m) != from || moveTo(m) != to || !promotionMatches) {
-            continue;
-        }
-        Undo u;
-        if (probe.makeLegal(m, u)) {
+        const Move m = scratch[i];
+        const bool promotionMatches = movePromotion(m) == EMPTY ? uci[4] == '\0' : movePromotion(m) == promotion;
+        if (moveFrom(m) == from && moveTo(m) == to && promotionMatches) {
             out = m;
             return true;
         }
     }
     return false;
+}
+
+bool Position::playUci(const char* uci, MoveList& scratch) {
+    Move m = NO_MOVE;
+    if (!parseLegal(uci, m, scratch)) {
+        return false;
+    }
+    static_cast<void>(make(m));
+    return true;
 }
 
 void moveToUci(Move m, char* out) {
@@ -516,27 +449,10 @@ void moveToUci(Move m, char* out) {
     out[2] = static_cast<char>('a' + (to & 7));
     out[3] = static_cast<char>('1' + (to >> 4));
     out[4] = '\0';
-    if (movePromotion(m) != 0) {
-        out[4] = PROMOTION_CHARS[movePromotion(m) - 1];
+    if (movePromotion(m) != EMPTY) {
+        out[4] = PIECE_CHARS[movePromotion(m)];
         out[5] = '\0';
     }
-}
-
-uint64_t perft(Position& p, uint8_t depth) {
-    if (depth == 0) {
-        return 1;
-    }
-    MoveList moves;
-    const uint16_t count = p.generate(moves, MAX_MOVES, false);
-    uint64_t total = 0;
-    for (uint16_t i = 0; i < count; ++i) {
-        Undo u;
-        if (p.makeLegal(moves[i], u)) {
-            total += perft(p, static_cast<uint8_t>(depth - 1));
-            p.unmake(moves[i], u);
-        }
-    }
-    return total;
 }
 
 // ----------------------------------------------------------------------
@@ -587,7 +503,6 @@ void Search::enter(int16_t alpha, int16_t beta, uint8_t depth) {
     f.legal = 0;
     f.first = m_ply == 0 ? 0 : m_frames[m_ply - 1].end;
     f.next = f.first;
-    f.check = m_pos.inCheck();
     const uint16_t room = static_cast<uint16_t>(MOVE_BUFFER - f.first);
     if (depth == 0 || m_ply == MAX_PLY - 1) {
         // Quiescence: stand pat, then only captures and promotions.
@@ -632,7 +547,8 @@ void Search::finishFrame() {
     const Frame& f = m_frames[m_ply];
     int16_t result = f.best;
     if (f.depth > 0 && f.legal == 0) {
-        result = f.check ? static_cast<int16_t>(-(MATE - m_ply)) : 0;
+        // Every child is unmade here, so m_pos is this frame's position.
+        result = m_pos.inCheck() ? static_cast<int16_t>(-(MATE - m_ply)) : 0;
     }
     if (m_ply == 0) {
         m_best = m_iterBest;
@@ -671,7 +587,7 @@ int16_t Search::orderKey(Move m) const {
     } else if (attacker == PAWN && moveTo(m) == m_pos.ep) {
         key = static_cast<int16_t>(16 * PAWN - PAWN);
     }
-    key = static_cast<int16_t>(key + 8 * movePromotion(m));
+    key = static_cast<int16_t>(key + 8 * movePromotion(m));  // EMPTY adds nothing
     return key;
 }
 

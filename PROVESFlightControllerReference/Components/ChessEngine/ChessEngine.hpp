@@ -14,10 +14,10 @@ namespace Components {
 class ChessEngine final : public ChessEngineComponentBase {
   public:
     static constexpr U8 MAX_DEPTH = 6;
-    static constexpr U32 NODE_BUDGET = 20000;   //!< search nodes per engine move
-    static constexpr U32 SLICE_USEC = 5000;     //!< search time per rate-group tick
-    static constexpr U32 STEPS_PER_CHECK = 64;  //!< search steps between clock reads
-    static constexpr U32 MAX_CHECKS = 1000;     //!< bound on clock reads per tick
+    static constexpr U32 NODE_BUDGET = 10000;   //!< search nodes per engine move
+    static constexpr U32 SLICE_USEC = 5000;     //!< search time per rate-group tick, checked every STEPS_PER_CHECK
+    static constexpr U32 STEPS_PER_CHECK = 16;  //!< search steps between clock reads
+    static constexpr U32 MAX_CHECKS = 100;      //!< caps steps per tick if the clock stops advancing
 
     explicit ChessEngine(const char* const compName);
 

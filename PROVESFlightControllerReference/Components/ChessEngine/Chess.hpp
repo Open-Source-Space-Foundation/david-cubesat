@@ -16,7 +16,10 @@ namespace Chess {
 
 enum PieceType : int8_t { EMPTY = 0, PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6 };
 
-//! from | to << 6 | promotion << 12, squares 0..63 (a1 = 0), promotion 0 = none, 1..4 = knight, bishop, rook, queen
+//! Castling rights, as bits of Position::castle
+enum CastleRight : uint8_t { WHITE_OO = 1, WHITE_OOO = 2, BLACK_OO = 4, BLACK_OOO = 8 };
+
+//! from | to << 6 | promotion << 12, squares 0..63 (a1 = 0), promotion EMPTY or KNIGHT..QUEEN
 using Move = uint16_t;
 constexpr Move NO_MOVE = 0;
 constexpr uint8_t NO_SQUARE = 0x80;
@@ -28,6 +31,10 @@ using MoveList = Move[MAX_MOVES];
 //! 0x88 square of a 0..63 square
 inline uint8_t square88(unsigned s64) {
     return static_cast<uint8_t>(((s64 >> 3) << 4) | (s64 & 7));
+}
+//! 0..63 square of a 0x88 square
+inline unsigned square64(unsigned s88) {
+    return (s88 >> 4) * 8 + (s88 & 7);
 }
 inline uint8_t moveFrom(Move m) {
     return square88(m & 0x3F);
@@ -49,17 +56,17 @@ struct Undo {
     uint8_t halfmove;
 };
 
+//! A position. Fields are public for the search and tests; king[] must track the kings in sq[].
 struct Position {
     int8_t sq[128];
     int8_t side;       //!< +1 white to move, -1 black to move
-    uint8_t castle;    //!< 1 white O-O, 2 white O-O-O, 4 black O-O, 8 black O-O-O
+    uint8_t castle;    //!< CastleRight bits
     uint8_t ep;        //!< en passant target square or NO_SQUARE
     uint8_t halfmove;  //!< plies since the last capture or pawn move
     uint8_t king[2];   //!< [0] white king square, [1] black king square
 
+    //! The standard starting position, white to move
     void reset();
-    //! Loads a FEN string; returns false and leaves the position undefined on malformed input
-    bool setFen(const char* fen);
 
     bool attacked(uint8_t square, int8_t by) const;
     bool inCheck() const;
@@ -69,21 +76,21 @@ struct Position {
     void unmake(Move m, const Undo& u);
     //! Makes m; if it leaves the mover in check, unmakes it and returns false
     bool makeLegal(Move m, Undo& u);
+    //! Legal moves into out; returns the count. out is caller memory so flight threads keep it off their stacks
+    uint16_t legalMoves(MoveList& out) const;
     //! Centipawns from the side to move's point of view
     int16_t evaluate() const;
-    //! scratch is caller memory so flight threads keep the move list off their stacks
     Outcome outcome(MoveList& scratch) const;
     //! Writes "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w"; out holds PLACEMENT_LENGTH bytes
     void placement(char* out) const;
     //! Parses UCI "e2e4" / "e7e8q" and accepts it only if legal; a missing promotion means queen
     bool parseLegal(const char* uci, Move& out, MoveList& scratch) const;
+    //! Like parseLegal, then plays the move
+    bool playUci(const char* uci, MoveList& scratch);
 };
 
 //! Writes the UCI spelling of m; out holds UCI_LENGTH bytes
 void moveToUci(Move m, char* out);
-
-//! Counts leaf nodes of the legal move tree (ground test only; recursive)
-uint64_t perft(Position& p, uint8_t depth);
 
 //! Iterative-deepening alpha-beta with quiescence, run in bounded slices.
 //! start() copies the position, step() advances at most `units` steps, so a
@@ -95,6 +102,8 @@ class Search {
     static constexpr int16_t MATE = 30000;
 
     void start(const Position& p, uint8_t maxDepth, uint32_t nodeBudget);
+    //! Abandons a running search
+    void stop() { m_running = false; }
     //! Runs at most `units` steps; returns true once the search has finished
     bool step(uint32_t units);
     bool running() const { return m_running; }
@@ -115,7 +124,6 @@ class Search {
         Undo undo;
         uint8_t depth;  //!< remaining full-width depth; 0 = quiescence
         uint8_t legal;
-        bool check;
     };
 
     void beginIteration();

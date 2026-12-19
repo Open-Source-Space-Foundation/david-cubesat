@@ -46,7 +46,7 @@ void ChessEngine::NEW_GAME_cmdHandler(FwOpcodeType opCode,
     m_position.reset();
     m_depth = depth;
     m_playing = true;
-    m_search = Chess::Search();
+    m_search.stop();
     this->log_ACTIVITY_HI_GameStarted(engineSide, depth);
     reportBoard();
     if (engineSide == Components::ChessSide::WHITE) {
@@ -66,9 +66,7 @@ void ChessEngine::MOVE_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, const Fw::Cmd
         this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::BUSY);
         return;
     }
-    Chess::Move parsed = Chess::NO_MOVE;
-    Chess::Undo undo;
-    if (!m_position.parseLegal(move.toChar(), parsed, m_scratch) || !m_position.makeLegal(parsed, undo)) {
+    if (!m_position.playUci(move.toChar(), m_scratch)) {
         this->log_WARNING_LO_IllegalMove(move);
         this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::VALIDATION_ERROR);
         return;
@@ -91,11 +89,11 @@ void ChessEngine::startThinking() {
 void ChessEngine::playEngineMove() {
     const Chess::Move move = m_search.best();
     Chess::Undo undo;
-    // A finished search on an ongoing game always holds a legal move; anything else ends the game as a draw
-    // rather than asserting on a flight vehicle.
+    // A finished search on an ongoing game always holds a legal move. If that ever fails, end the game
+    // and say so instead of asserting on a flight vehicle.
     if (move == Chess::NO_MOVE || !m_position.makeLegal(move, undo)) {
         m_playing = false;
-        this->log_ACTIVITY_HI_GameOver(Components::ChessResult::DRAW);
+        this->log_WARNING_LO_EngineFault();
         return;
     }
     char uci[Chess::UCI_LENGTH];
