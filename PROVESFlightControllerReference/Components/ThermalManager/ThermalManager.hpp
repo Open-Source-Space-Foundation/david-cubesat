@@ -24,10 +24,6 @@ class ThermalManager final : public ThermalManagerComponentBase {
     ~ThermalManager();
 
   private:
-    void MUX_PROBE_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
-    void MUX_PULSE_RESET_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, U8 durationMs) override;
-    bool muxProbe();
-
     static constexpr F64 DEBOUNCE_ERROR = 3.0;  //!< Debounce error value for temperature threshold events
 
     bool faceAboveTemperatureThrottleActive[getNum_faceTempGet_OutputPorts()] = {false};

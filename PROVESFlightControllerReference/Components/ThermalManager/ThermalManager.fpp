@@ -77,23 +77,5 @@ module Components {
 
         @ Port for sending command responses
         command resp port cmdResponseOut
-            ### Face I2C switch probe and recovery (TCA4307 buffer + TCA9548A on i2c0) ###
-        @ Read-only: report the switch reset line level and which of 0x70-0x77 answer a 1-byte read.
-        @ Never addresses the INA219 power monitors at 0x40/0x41.
-        sync command MUX_PROBE()
-
-        @ Hold the switch and buffer reset line low for durationMs (1-100 ms), then MUX_PROBE
-        sync command MUX_PULSE_RESET(durationMs: U8)
-
-        @ ackMask bit n set = 0x70+n answered; ctrl = byte read from 0x77 (switch channel register)
-        event MuxProbeResult(resetLineHigh: U8, ackMask: U8, ctrl: U8, rc77: I32) \
-            severity activity high \
-            format "Mux probe: reset line high {}, ack mask 0x{x}, ctrl 0x{x}, rc77 {}"
-
-        @ The switch reset line was held low
-        event MuxResetPulsed(durationMs: U8) severity activity high format "Mux reset held low {} ms"
-
-        @ A switch reset line GPIO call failed
-        event MuxGpioFailed(rc: I32) severity warning low format "Mux reset GPIO failed: {}"
     }
 }
