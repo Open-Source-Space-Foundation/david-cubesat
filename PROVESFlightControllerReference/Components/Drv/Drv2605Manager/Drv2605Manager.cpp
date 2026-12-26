@@ -9,6 +9,18 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/haptics.h>
 #include <zephyr/drivers/haptics/drv2605.h>
+#include <zephyr/kernel.h>
+
+#if defined(CONFIG_SOC_FAMILY_RPI_PICO)
+#include <hardware/structs/sio.h>
+#define MUX_RESET_LOW() (sio_hw->gpio_clr = 1U << 26)
+#define MUX_RESET_HIGH() (sio_hw->gpio_set = 1U << 26)
+#else  // simulation: the same line through the GPIO driver
+#include <zephyr/drivers/gpio.h>
+static const struct gpio_dt_spec kMuxReset = GPIO_DT_SPEC_GET(DT_NODELABEL(tca9548a), reset_gpios);
+#define MUX_RESET_LOW() gpio_pin_set_dt(&kMuxReset, 1)
+#define MUX_RESET_HIGH() gpio_pin_set_dt(&kMuxReset, 0)
+#endif
 
 namespace Drv {
 
@@ -94,14 +106,20 @@ Fw::Success Drv2605Manager ::stop_handler(FwIndexType portNum) {
 // Handler implementations for commands
 // ----------------------------------------------------------------------
 
-void Drv2605Manager ::START_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, I8 driveLevel) {
-    // Start the magnetorquer
-    Fw::Success condition = this->start_handler(0, driveLevel);
-    if (condition != Fw::Success::SUCCESS) {
-        this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::EXECUTION_ERROR);
-        return;
+// Electra flight patch: the ground START command no longer drives a magnetorquer
+// (detumble drives them through the start port, which is unchanged). START(val) holds
+// ~MUX_RESET (GPIO26, the face I2C switch and its buffer) low for val ms, 1-100, then
+// releases it. The sensor managers retry every second, so recovered sensors show up in
+// telemetry. Written to keep this function's size, so the flight image layout holds.
+void Drv2605Manager ::START_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, I8 durationMs) {
+    Fw::CmdResponse::T response = Fw::CmdResponse::VALIDATION_ERROR;
+    if (durationMs > 0 && durationMs <= 100) {
+        MUX_RESET_LOW();
+        k_msleep(durationMs);
+        MUX_RESET_HIGH();
+        response = Fw::CmdResponse::OK;
     }
-    this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::OK);
+    this->cmdResponse_out(opCode, cmdSeq, response);
 }
 
 void Drv2605Manager ::STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) {
