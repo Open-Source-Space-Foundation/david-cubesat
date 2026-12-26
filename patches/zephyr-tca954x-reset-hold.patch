@@ -1,24 +1,37 @@
 diff --git a/drivers/i2c/i2c_tca954x.c b/drivers/i2c/i2c_tca954x.c
-index 07e77852299..52f6446ade0 100644
+index 07e77852299..032af996914 100644
 --- a/drivers/i2c/i2c_tca954x.c
 +++ b/drivers/i2c/i2c_tca954x.c
-@@ -128,13 +128,18 @@ static int tca954x_root_init(const struct device *dev)
- 			return -ENODEV;
- 		}
+@@ -115,25 +115,17 @@ static int tca954x_root_init(const struct device *dev)
+ 	struct tca954x_root_data *i2c_tca954x = dev->data;
+ 	const struct tca954x_root_config *config = dev->config;
  
+-	if (!device_is_ready(config->i2c.bus)) {
+-		LOG_ERR("I2C bus %s not ready", config->i2c.bus->name);
+-		return -ENODEV;
+-	}
++	/* The bus and GPIO controllers init earlier (lower priority numbers). */
+ 
+-	/* If the RESET line is available, configure it. */
++	/* If the RESET line is available, hold it asserted for 10 ms whatever
++	 * the pin held before boot, so the switch (and any buffer sharing the
++	 * line) really resets, then release it.
++	 */
+ 	if (config->reset_gpios.port) {
+-		if (!gpio_is_ready_dt(&config->reset_gpios)) {
+-			LOG_ERR("%s is not ready",
+-				config->reset_gpios.port->name);
+-			return -ENODEV;
+-		}
+-
 -		if (gpio_pin_configure_dt(&config->reset_gpios, GPIO_OUTPUT)) {
-+		/* Hold RESET asserted long enough for the switch (and any buffer
-+		 * sharing the line) to reset, whatever the pin held before boot.
-+		 */
+-			LOG_ERR("%s: failed to configure RESET line", dev->name);
 +		if (gpio_pin_configure_dt(&config->reset_gpios, GPIO_OUTPUT_ACTIVE)) {
- 			LOG_ERR("%s: failed to configure RESET line", dev->name);
  			return -EIO;
  		}
-+		k_busy_wait(1000);
- 
- 		/* Deassert reset line */
+-
+-		/* Deassert reset line */
++		k_busy_wait(10000);
  		gpio_pin_set_dt(&config->reset_gpios, 0);
-+		k_busy_wait(1000);
  	}
  
- 	i2c_tca954x->selected_chan = 0;

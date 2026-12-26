@@ -28,7 +28,7 @@ The patch is automatically applied by the `make submodules` target to ensure ver
 
 ## zephyr-tca954x-reset-hold.patch
 
-This patch makes the TCA954x mux driver (`drivers/i2c/i2c_tca954x.c`) hold the RESET line asserted for 1 ms at init, then release it and wait 1 ms. The stock driver configures the pin as an output without an initial level and releases it at once, so the switch may see no real reset pulse.
+This patch makes the TCA954x mux driver (`drivers/i2c/i2c_tca954x.c`) hold the RESET line asserted for 10 ms at init, then release it. The stock driver configures the pin as an output without an initial level and releases it at once, so the switch may see no real reset pulse. To keep the function's size (0x114 B) and the flight image layout unchanged, the patch drops the two `ready` checks; the I2C and GPIO controllers init at earlier priorities.
 
 **Why:** On Electra and on a v5e bench board, the face switch at 0x77 does not answer after boot, and a 10 ms pulse while running (`thermalManager.MUX_PULSE_RESET`) brings it back. The cause is still under test on the bench.
 
