@@ -33,3 +33,9 @@ This patch makes the TCA954x mux driver (`drivers/i2c/i2c_tca954x.c`) hold the R
 **Why:** On Electra and on a v5e bench board, the face switch at 0x77 does not answer after boot, and a 10 ms pulse while running (`thermalManager.MUX_PULSE_RESET`) brings it back. The cause is still under test on the bench.
 
 **Application:** `make submodules` applies it, like the VEML6031 patch.
+
+## zephyr-i2c-dw-tx-empty-storm.patch
+
+This patch is PCR #668: `i2c_dw_data_ask` masks TX_EMPTY when it can't ask for more bytes, and the RX_FULL path unmasks it again, so a missing byte can't re-enter the ISR forever.
+
+**Size-neutral for Electra:** the fix grows `i2c_dw_isr` by 24 B. To keep the flight image layout (and the over-the-air patch small), `i2c_dw_initialize` drops the DesignWare magic-key check and the IC_CON high-speed probe. On RP2350 the key always matches and the block has no high-speed mode, so `support_hs_mode` is always false there.

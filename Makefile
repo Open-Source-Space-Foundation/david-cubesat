@@ -20,6 +20,15 @@ submodules: ## Initialize and update git submodules
 	  else \
 	    echo "❌ Error: Unable to apply VEML6031 data-ready timeout patch. Check it against the pinned Zephyr version."; exit 1; \
 	  fi
+	@echo "Applying Zephyr I2C DW TX_EMPTY storm patch..."
+	@cd lib/zephyr-workspace/zephyr && \
+	  if git apply --check ../../../patches/zephyr-i2c-dw-tx-empty-storm.patch > /dev/null 2>&1; then \
+	    git apply ../../../patches/zephyr-i2c-dw-tx-empty-storm.patch && echo "✓ Applied I2C DW TX_EMPTY storm patch"; \
+	  elif git apply --reverse --check ../../../patches/zephyr-i2c-dw-tx-empty-storm.patch > /dev/null 2>&1; then \
+	    echo "⚠ Patch already applied"; \
+	  else \
+	    echo "❌ Error: Unable to apply I2C DW TX_EMPTY storm patch. Check it against the pinned Zephyr version."; exit 1; \
+	  fi
 	@echo "Applying Zephyr TCA954x reset-hold patch..."
 	@cd lib/zephyr-workspace/zephyr && \
 	  if git apply --check ../../../patches/zephyr-tca954x-reset-hold.patch > /dev/null 2>&1; then \
