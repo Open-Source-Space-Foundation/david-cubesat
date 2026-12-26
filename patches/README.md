@@ -25,3 +25,11 @@ The patch is automatically applied by the `make submodules` target to ensure ver
 **Application:** This patch is applied automatically when running `make submodules` (or `make` which includes that target).
 
 **Note:** After applying this patch, `git status` will show `lib/fprime` as modified. This is expected and should **not** be committed. The patched state is reapplied automatically on each `make submodules` run.
+
+## zephyr-tca954x-reset-hold.patch
+
+This patch makes the TCA954x mux driver (`drivers/i2c/i2c_tca954x.c`) hold the RESET line asserted for 1 ms at init, then release it and wait 1 ms. The stock driver configures the pin as an output without an initial level and releases it at once, so the switch may see no real reset pulse.
+
+**Why:** On Electra and on a v5e bench board, the face switch at 0x77 does not answer after boot, and a 10 ms pulse while running (`thermalManager.MUX_PULSE_RESET`) brings it back. The cause is still under test on the bench.
+
+**Application:** `make submodules` applies it, like the VEML6031 patch.

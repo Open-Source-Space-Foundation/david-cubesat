@@ -20,6 +20,15 @@ submodules: ## Initialize and update git submodules
 	  else \
 	    echo "❌ Error: Unable to apply VEML6031 data-ready timeout patch. Check it against the pinned Zephyr version."; exit 1; \
 	  fi
+	@echo "Applying Zephyr TCA954x reset-hold patch..."
+	@cd lib/zephyr-workspace/zephyr && \
+	  if git apply --check ../../../patches/zephyr-tca954x-reset-hold.patch > /dev/null 2>&1; then \
+	    git apply ../../../patches/zephyr-tca954x-reset-hold.patch && echo "✓ Applied TCA954x reset-hold patch"; \
+	  elif git apply --reverse --check ../../../patches/zephyr-tca954x-reset-hold.patch > /dev/null 2>&1; then \
+	    echo "⚠ Patch already applied"; \
+	  else \
+	    echo "❌ Error: Unable to apply TCA954x reset-hold patch. Check it against the pinned Zephyr version."; exit 1; \
+	  fi
 
 export VIRTUAL_ENV ?= $(shell pwd)/fprime-venv
 .PHONY: fprime-venv
