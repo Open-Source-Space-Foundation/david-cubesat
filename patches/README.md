@@ -46,4 +46,8 @@ This patch makes `Zephyr::LoRa` (`lib/fprime-zephyr/fprime-zephyr/Drv/LoRa/LoRa.
 
 **Why:** Before the patch, one `SendFailed` (TX-done timeout) or `ConfigurationFailed`, or a frame that arrives during `CONTINUOUS_WAVE`, left ComRetry in RETRYING waiting for a SUCCESS that nothing sends while transmit stays ENABLED. The downlink stopped until a reboot, and `TRANSMIT ENABLED` could not clear it. Electra's 12-29 silence fits this (ops thread "Find why Electra went silent after patch"). The patch does not remove whatever makes a transmit fail.
 
+**Size-neutral for Electra:** the fix keeps `LoRa::dataIn_handler` at its v2.0.3 size (0x104 B), so no later code moves and the over-the-air patch from v2.0.3 stays about 4 KB. The busy-clock start moves from `dataIn_handler` into `checkChannel`, which Electra compiles out because its RSSI deferral is off (`RSSI_BUSY_THRESHOLD_DBM` 32767). `dataIn_handler` reads the buffer size once, drops the null-device assert (`device_is_ready()` is false for a null device, so the next assert still covers it), and pads with two `nop`s. The image grows 8 B only because `lib/fprime-zephyr` now builds as `-dirty` in the version string at the end of rodata.
+
+**Limit:** with RSSI deferral on (not on Electra), a resend after a failed transmit that finds the channel busy reads the busy clock of an earlier episode, so it may go out at once instead of waiting up to `MAX_TX_DEFER_MS`.
+
 **Application:** `make submodules` applies it. `git status` then shows `lib/fprime-zephyr` as modified. Do **not** commit the submodule pointer.
