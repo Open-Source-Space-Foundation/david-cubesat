@@ -38,6 +38,15 @@ submodules: ## Initialize and update git submodules
 	  else \
 	    echo "❌ Error: Unable to apply TCA954x reset-hold patch. Check it against the pinned Zephyr version."; exit 1; \
 	  fi
+	@echo "Applying fprime-zephyr LoRa failed-send recovery patch..."
+	@cd lib/fprime-zephyr && \
+	  if git apply --check ../../patches/fprime-zephyr-lora-failed-send-recovery.patch > /dev/null 2>&1; then \
+	    git apply ../../patches/fprime-zephyr-lora-failed-send-recovery.patch && echo "✓ Applied LoRa failed-send recovery patch"; \
+	  elif git apply --reverse --check ../../patches/fprime-zephyr-lora-failed-send-recovery.patch > /dev/null 2>&1; then \
+	    echo "⚠ Patch already applied"; \
+	  else \
+	    echo "❌ Error: Unable to apply LoRa failed-send recovery patch. Check it against the pinned fprime-zephyr version."; exit 1; \
+	  fi
 
 export VIRTUAL_ENV ?= $(shell pwd)/fprime-venv
 .PHONY: fprime-venv

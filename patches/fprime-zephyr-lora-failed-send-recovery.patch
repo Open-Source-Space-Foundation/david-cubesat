@@ -1,0 +1,13 @@
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.cpp b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+index f3f3330..4bb4bcd 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.cpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+@@ -179,6 +179,8 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+             returnStatus = this->transmit(data);
+         }
+     }
++    // A transmit that failed while enabled is owed its recovery SUCCESS like a deferral, or ComRetry waits forever
++    deferred = deferred || ((returnStatus == Fw::Success::FAILURE) && (this->m_transmit_enabled == TransmitState::ENABLED));
+     this->dataReturnOut_out(0, data, context);
+     this->comStatusOut_out(0, returnStatus);
+     {
