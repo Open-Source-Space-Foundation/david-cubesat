@@ -1,0 +1,107 @@
+diff --git a/default/zephyr-config/LoRaCfg.hpp b/default/zephyr-config/LoRaCfg.hpp
+index 0691a5a..c90627c 100644
+--- a/default/zephyr-config/LoRaCfg.hpp
++++ b/default/zephyr-config/LoRaCfg.hpp
+@@ -13,5 +13,8 @@ const U16 PREAMBLE_LENGTH = 8;                 //!< LoRa preamble length
+ U8 HEADER[] = {0, 0, 0, 0};                    //!< LoRa header (not used)
+ const I16 RSSI_BUSY_THRESHOLD_DBM = -80;       //!< Channel is busy when in-band RSSI exceeds this (dBm); must sit above the local noise floor (see ChannelRssi); 32767 disables energy detection
+ const U32 MAX_TX_DEFER_MS = 3000;              //!< Bound on a channel-energy wait: a deferred transmit is retried once the channel clears or this long has passed, and a transmit held this long is sent anyway (energy outlasting any packet is noise or jamming)
++const U32 STUCK_REBOOT_MS = 0;                 //!< Reboot once every send has failed this long (ms); 0 = never
++const U32 STUCK_MIN_FAILURES = 20;             //!< ... and at least this many sends failed in the streak
++const U32 STUCK_MAX_GAP_MS = 120000;           //!< A longer pause between failed sends starts a new streak (ms)
+ }  // namespace LoRaConfig
+ #endif  // LORA_CFG_HPP
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.cpp b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+index 2ff5e56..1978bb1 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.cpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+@@ -8,6 +8,7 @@
+ #include "zephyr-config/LoRaCfg.hpp"
+ #include <Fw/Logger/Logger.hpp>
+ #include <zephyr/kernel.h>
++#include <zephyr/sys/reboot.h>
+ #include <errno.h>
+ #if defined(CONFIG_HAS_SEMTECH_SX1276)
+ #include <sx1276/sx1276.h>
+@@ -230,8 +231,6 @@ Fw::Success LoRa ::transmit(Fw::Buffer& data) {
+             this->m_bytes_sent += data.getSize();
+             this->tlmWrite_BytesSent(this->m_bytes_sent);
+             returnStatus = Fw::Success::SUCCESS;
+-            this->log_WARNING_HI_ConfigurationFailed_ThrottleClear();
+-            this->log_WARNING_HI_SendFailed_ThrottleClear();
+         }
+     } else {
+         this->log_WARNING_HI_ConfigurationFailed(LoRaMode::Transmit);
+@@ -241,9 +240,44 @@ Fw::Success LoRa ::transmit(Fw::Buffer& data) {
+     if (status != Status::SUCCESS) {
+         this->log_WARNING_HI_ConfigurationFailed(LoRaMode::Receive);
+     }
++    this->checkRadioStuck(returnStatus);
++    // Electra flight patch: pads transmit to its v2.0.4 size so no later code moves (small OTA patch)
++    __asm__ volatile(".rept 2\n nop\n .endr");
+     return returnStatus;
+ }
+ 
++// Electra flight patch: on the flight board (no MPU, flash executable) this sits after all other read-only data, the
++// image end, so no existing code or data moves (small OTA patch)
++#if defined(CONFIG_ARM)
++__attribute__((noinline, section(".gnu.linkonce.r.lora_stuck")))
++#endif
++void LoRa ::checkRadioStuck(const Fw::Success& sent) {
++    if (sent == Fw::Success::SUCCESS) {
++        this->m_stuck_failures = 0;
++        this->log_WARNING_HI_ConfigurationFailed_ThrottleClear();
++        this->log_WARNING_HI_SendFailed_ThrottleClear();
++        return;
++    }
++    const U32 now = k_uptime_get_32();
++    const U32 last_ms = this->m_stuck_first_ms + 1000U * this->m_stuck_last_s;
++    // A pause in send attempts (transmit disabled, continuous wave) ends the streak: only back-to-back failures count
++    if ((this->m_stuck_failures == 0) || ((now - last_ms) > LoRaConfig::STUCK_MAX_GAP_MS)) {
++        this->m_stuck_failures = 0;
++        this->m_stuck_first_ms = now;
++    }
++    if (this->m_stuck_failures < 0xFFFF) {
++        this->m_stuck_failures++;
++    }
++    const U32 elapsed_ms = now - this->m_stuck_first_ms;
++    this->m_stuck_last_s = static_cast<U16>(elapsed_ms / 1000U);
++    if ((LoRaConfig::STUCK_REBOOT_MS > 0) && (this->m_stuck_failures >= LoRaConfig::STUCK_MIN_FAILURES) &&
++        (elapsed_ms >= LoRaConfig::STUCK_REBOOT_MS)) {
++        // Every send has failed for STUCK_REBOOT_MS: the radio is stuck, and a reboot re-runs the driver init (chip
++        // reset pulse, full configuration) and clears every queue, as ground COLD_RESET did on 12-30
++        sys_reboot(SYS_REBOOT_COLD);
++    }
++}
++
+ void LoRa ::dataReturnIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {
+     this->deallocate_out(0, data);
+ }
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.hpp b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+index dd65ac1..5c7e8f7 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.hpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+@@ -141,6 +141,11 @@ class LoRa final : public LoRaComponentBase {
+     //! \return SUCCESS when the frame left the radio
+     Fw::Success transmit(Fw::Buffer& data);
+ 
++    //! Count a send result; reboot once every send has failed for LoRaConfig::STUCK_REBOOT_MS (a stuck radio)
++    //!
++    //! \param sent: result of the send attempt just made; SUCCESS resets the count and clears the event throttles
++    void checkRadioStuck(const Fw::Success& sent);
++
+     U8 m_send_buffer[LoRa::MAX_PACKET_SIZE];  //!< Buffer for sending data (max LoRa packet size)
+     //! Process received data
+     //!
+@@ -155,8 +160,11 @@ class LoRa final : public LoRaComponentBase {
+     Zephyr::TransmitState m_transmit_enabled;  //!< Transmit enabled state
+     Os::Mutex m_mutex;  //!< Mutex for thread safety
+     bool m_cw_active = false;  //!< Continuous wave in progress
++    U16 m_stuck_failures;      //!< Failed sends in the current unbroken streak (static instance: starts at 0)
+     Fw::Time m_cw_end;         //!< Time after which receive is re-armed
+     bool m_lora_ever_on = false;  //!< Latched true after transmit is first enabled
++    U16 m_stuck_last_s;           //!< Latest failed send of the streak, s after its first
++    U32 m_stuck_first_ms;         //!< Uptime in ms of the streak's first failed send
+ 
+     FwSizeType m_bytes_sent = 0;     //!< Total bytes sent telemetry
+     FwSizeType m_bytes_received = 0; //!< Total bytes received telemetry

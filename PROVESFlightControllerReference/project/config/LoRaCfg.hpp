@@ -12,6 +12,9 @@ const I8 TX_POWER = 23;                        //!< LoRa transmission power in d
 const U16 PREAMBLE_LENGTH = 8;                 //!< LoRa preamble length
 const I16 RSSI_BUSY_THRESHOLD_DBM = 32767;     //!< Channel busy above this in-band RSSI (dBm)
 const U32 MAX_TX_DEFER_MS = 3000;              //!< Max wait for a busy channel before forcing TX (ms)
+const U32 STUCK_REBOOT_MS = 600000;            //!< Reboot once every send has failed this long (ms); 0 = never
+const U32 STUCK_MIN_FAILURES = 20;             //!< ... and at least this many sends failed in the streak
+const U32 STUCK_MAX_GAP_MS = 120000;           //!< A longer pause between failed sends starts a new streak (ms)
 U8 HEADER[] = {0, 0, 0, 0};                    //!< LoRa header (not used)
 }  // namespace LoRaConfig
 #endif  // LORA_CFG_HPP
