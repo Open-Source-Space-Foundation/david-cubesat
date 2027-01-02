@@ -1,0 +1,133 @@
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.cpp b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+index f3f3330..2ff5e56 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.cpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+@@ -153,11 +153,11 @@ LoRa::Status LoRa ::enableRx(bool initial) {
+ 
+ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext& context) {
+     Os::ScopeLock lock(this->m_mutex);
+-    FW_ASSERT(data.getSize() + sizeof(LoRaConfig::HEADER) <= LoRa::MAX_PACKET_SIZE, data.getSize());
+-    FW_ASSERT(this->m_lora_device != nullptr);
++    const FwSizeType size = data.getSize();
++    FW_ASSERT(size + sizeof(LoRaConfig::HEADER) <= LoRa::MAX_PACKET_SIZE, size);
++    // device_is_ready() is false for a null device, so this also covers m_lora_device == nullptr
+     FW_ASSERT(device_is_ready(this->m_lora_device));
+     Fw::Success returnStatus = Fw::Success::FAILURE;
+-    bool deferred = false;
+     if (this->m_transmit_enabled == TransmitState::DISABLING) {
+         this->m_transmit_enabled = TransmitState::DISABLED;
+     } else if ((this->m_transmit_enabled == TransmitState::ENABLED) && !this->updateContinuousWave()) {
+@@ -165,7 +165,6 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+         const ChannelState channel = this->checkChannel(busy_ms);
+         if (channel == ChannelState::BUSY) {
+             // Defer: run_handler emits the recovery SUCCESS owed for this FAILURE once the channel clears
+-            deferred = true;
+             this->m_transmits_deferred++;
+             this->tlmWrite_TransmitsDeferred(this->m_transmits_deferred);
+         } else if (channel == ChannelState::BUSY_TIMEOUT) {
+@@ -179,23 +178,19 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+             returnStatus = this->transmit(data);
+         }
+     }
++    // Every FAILURE while enabled (a deferral, a failed send, a frame during continuous wave) is owed a recovery SUCCESS:
++    // ComRetry resends on it, or after its last retry passes it up; without it the downlink stops for good
++    const bool owes_recovery = (returnStatus == Fw::Success::FAILURE) && (this->m_transmit_enabled == TransmitState::ENABLED);
+     this->dataReturnOut_out(0, data, context);
+     this->comStatusOut_out(0, returnStatus);
+     {
+         // dataIn owns the deferral state; written only after the FAILURE is delivered so the recovery SUCCESS can
+         // never overtake it
+         Os::ScopeLock recoveryLock(this->m_recovery_mutex);
+-        if (deferred && (this->m_defer_state == DeferState::CLEAR)) {
+-            // First deferral of a busy episode starts its clock
+-            this->m_busy_since_ms = k_uptime_get_32();
+-            this->m_defer_state = DeferState::DEFERRED;
+-        } else if (deferred) {
+-            // Resend deferred again: the episode clock keeps running
+-            this->m_defer_state = DeferState::DEFERRED;
+-        } else {
+-            // Transmitted, forced, or transmit disabled: the busy episode is over
+-            this->m_defer_state = DeferState::CLEAR;
+-        }
++        // DEFERRED: run owes the recovery SUCCESS. CLEAR: sent, or transmit not enabled, so any busy episode is over
++        this->m_defer_state = owes_recovery ? DeferState::DEFERRED : DeferState::CLEAR;
++        // Electra flight patch: pads dataIn_handler to its v2.0.3 size so no later code moves (small OTA patch)
++        __asm__ volatile(".rept 2\n nop\n .endr");
+     }
+ }
+ 
+@@ -206,7 +201,10 @@ LoRa::ChannelState LoRa ::checkChannel(U32& busy_ms) {
+         return ChannelState::CLEAR;
+     }
+     // A busy channel in a clear state is the start of a new count
+-    busy_ms = (this->m_defer_state == DeferState::CLEAR) ? 0 : this->busyElapsedMs();
++    if (this->m_defer_state == DeferState::CLEAR) {
++        this->m_busy_since_ms = k_uptime_get_32();
++    }
++    busy_ms = this->busyElapsedMs();
+     if (busy_ms < LoRaConfig::MAX_TX_DEFER_MS) {
+         return ChannelState::BUSY;
+     }
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.hpp b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+index 43275ad..dd65ac1 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.hpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+@@ -52,15 +52,16 @@ class LoRa final : public LoRaComponentBase {
+ 
+     //! Handler implementation for dataIn
+     //!
+-    //! Data to be sent on the wire; deferred (buffer returned, FAILURE emitted) when a receive is in progress
++    //! Data to be sent on the wire; deferred (buffer returned, FAILURE emitted) while channel energy is detected. Any
++    //! FAILURE while transmit is enabled (deferral, failed send, continuous wave active) is owed a recovery SUCCESS
+     void dataIn_handler(FwIndexType portNum,  //!< The port number
+                         Fw::Buffer& data,
+                         const ComCfg::FrameContext& context) override;
+ 
+     //! Handler implementation for run
+     //!
+-    //! Re-arms receive once a continuous wave has finished and emits the recovery SUCCESS owed after a deferred
+-    //! transmit once the receive completes or the bound expires
++    //! Re-arms receive once a continuous wave has finished and emits the recovery SUCCESS owed after a FAILURE once
++    //! the channel is clear or the busy bound expires (on the next tick when RSSI deferral is off)
+     void run_handler(FwIndexType portNum,  //!< The port number
+                      U32 context           //!< The call order
+                      ) override;
+@@ -118,7 +119,8 @@ class LoRa final : public LoRaComponentBase {
+         BUSY_TIMEOUT  //!< Channel energy for MAX_TX_DEFER_MS or longer: transmit anyway
+     };
+ 
+-    //! Carrier sense for a transmit attempt; reads the deferral state, dataIn alone writes it
++    //! Carrier sense for a transmit attempt; starts the busy clock when a busy channel is found in CLEAR. Called only
++    //! from dataIn, which alone writes the deferral state
+     //!
+     //! \param busy_ms: set to the length of the current busy episode in ms (0 when no episode has started)
+     //! \return the channel state deciding the transmit
+@@ -126,7 +128,7 @@ class LoRa final : public LoRaComponentBase {
+ 
+     //! Length of the current busy episode
+     //!
+-    //! \return ms since the first deferral of the episode (call with m_recovery_mutex held)
++    //! \return ms since the busy channel was first seen in the episode (call with m_recovery_mutex held)
+     U32 busyElapsedMs() const;
+ 
+     //! Re-arm receive if the active continuous wave has ended
+@@ -161,14 +163,15 @@ class LoRa final : public LoRaComponentBase {
+     U32 m_transmits_deferred = 0;    //!< Total transmits deferred for channel energy
+     U32 m_transmits_forced = 0;      //!< Total transmits sent into channel energy persisting longer than MAX_TX_DEFER_MS
+ 
+-    //! Progress of one busy episode: CLEAR -> DEFERRED -> RELEASED -> CLEAR
++    //! Recovery of a FAILURE returned while transmit is enabled: CLEAR -> DEFERRED -> RELEASED -> CLEAR. The busy
++    //! clock only means something for a channel-energy deferral; after a failed send it is an earlier episode's
+     enum class DeferState {
+-        CLEAR,     //!< No transmit is waiting on the channel
++        CLEAR,     //!< No FAILURE is owed a recovery SUCCESS
+         DEFERRED,  //!< A transmit was returned with FAILURE; run owes its recovery SUCCESS (no further dataIn arrives)
+-        RELEASED   //!< Recovery SUCCESS sent, resend in flight; the busy clock keeps running so the resend is forced at the bound
++        RELEASED   //!< Recovery SUCCESS sent, resend in flight; for a busy channel the clock keeps running so the resend is forced at the bound
+     };
+     DeferState m_defer_state = DeferState::CLEAR;  //!< Shared between dataIn and run under m_recovery_mutex
+-    U32 m_busy_since_ms = 0;                       //!< Uptime in ms of the first deferral of the busy episode
++    U32 m_busy_since_ms = 0;                       //!< Uptime in ms when the busy episode's channel energy was first seen
+     Os::Mutex m_recovery_mutex;                    //!< Guards m_defer_state and m_busy_since_ms
+ };
+ 
